@@ -1,0 +1,216 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Tap the Ball — Telegram Mini-Game</title>
+  <style>
+    :root{--bg:#0b1220;--card:#0f1724;--accent:#39b54a;--muted:#9aa4b2; --white:#e6eef6;}
+    html,body{height:100%;margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif;background:linear-gradient(180deg,var(--bg),#071025);color:var(--white);-webkit-font-smoothing:antialiased}
+    .wrap{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;box-sizing:border-box}
+    .card{width:100%;max-width:520px;background:rgba(255,255,255,0.03);padding:18px;border-radius:14px;box-shadow:0 6px 18px rgba(2,6,23,0.6);}
+    h1{margin:0 0 8px;font-size:20px}
+    p{margin:0 0 12px;color:var(--muted);font-size:13px}
+    #game{position:relative;background:linear-gradient(180deg,rgba(255,255,255,0.02),transparent);height:420px;border-radius:10px;overflow:hidden;border:1px solid rgba(255,255,255,0.03);display:flex;align-items:center;justify-content:center}
+    canvas{width:100%;height:100%;display:block}
+    .hud{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-top:12px}
+    .btn{background:transparent;border:1px solid rgba(255,255,255,0.06);padding:8px 12px;border-radius:8px;color:var(--white);cursor:pointer;font-weight:600}
+    .btn:active{transform:translateY(1px)}
+    .stats{display:flex;gap:12px;align-items:center}
+    .stat{font-size:14px;color:var(--muted)}
+    .big{font-size:22px;font-weight:700;color:var(--white)}
+    #overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:linear-gradient(180deg,rgba(2,6,23,0.5),rgba(2,6,23,0.7));backdrop-filter:blur(3px)}
+    .small{font-size:13px;color:var(--muted)}
+    footer{margin-top:14px;text-align:center;color:var(--muted);font-size:12px}
+    @media (max-width:520px){#game{height:360px}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Tap the Ball</h1>
+      <p>Tap the ball as many times as you can in 30 seconds. Works inside Telegram Web Apps.</p>
+
+      <div id="game">
+        <canvas id="c"></canvas>
+        <div id="overlay">
+          <div class="big" id="title">Tap to Start</div>
+          <div class="small" id="subtitle">Score points by tapping the ball. Good luck!</div>
+          <div style="height:12px"></div>
+          <button class="btn" id="startBtn">Start Game</button>
+        </div>
+      </div>
+
+      <div class="hud">
+        <div class="stats">
+          <div class="stat">Time: <span id="time">30</span>s</div>
+          <div class="stat">Score: <span id="score">0</span></div>
+          <div class="stat">Best: <span id="best">0</span></div>
+        </div>
+        <div>
+          <button class="btn" id="resetBtn">Reset Best</button>
+        </div>
+      </div>
+      <footer>This is a standalone HTML5 mini-game. To integrate with Telegram, host and link the URL in your bot.</footer>
+    </div>
+  </div>
+
+<script>
+// Simple Tap the Ball game
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let W, H, score=0, timeLeft=30, running=false, best=0, ball=null, timerInterval=null;
+const overlay = document.getElementById('overlay');
+const startBtn = document.getElementById('startBtn');
+const startTitle = document.getElementById('title');
+const timeEl = document.getElementById('time');
+const scoreEl = document.getElementById('score');
+const bestEl = document.getElementById('best');
+const resetBtn = document.getElementById('resetBtn');
+
+function fit() {
+  const rect = canvas.getBoundingClientRect();
+  canvas.width = rect.width*devicePixelRatio;
+  canvas.height = rect.height*devicePixelRatio;
+  W = canvas.width; H = canvas.height;
+  ctx.scale(devicePixelRatio, devicePixelRatio);
+}
+window.addEventListener('resize', ()=>{ fit(); draw(); });
+fit();
+
+function rand(min,max){ return Math.random()*(max-min)+min; }
+function spawnBall(){
+  const size = Math.max(30, Math.min(80, Math.floor(rand(30, 70))));
+  const x = rand(size, (canvas.clientWidth - size));
+  const y = rand(size, canvas.clientHeight - size);
+  ball = {x, y, r: size, vx: rand(-1.6,1.6), vy: rand(-1.2,1.2), color: '#39b54a'};
+}
+function draw(){
+  // clear
+  ctx.clearRect(0,0,canvas.clientWidth, canvas.clientHeight);
+  // background grid
+  for(let i=0;i<12;i++){
+    ctx.fillStyle = 'rgba(255,255,255,0.018)';
+    ctx.fillRect(0, Math.floor(i*canvas.clientHeight/12), canvas.clientWidth, 1);
+  }
+  if(ball){
+    // ball shadow
+    ctx.beginPath();
+    ctx.ellipse(ball.x+6, ball.y+8, ball.r*0.95, ball.r*0.6, 0, 0, Math.PI*2);
+    ctx.fillStyle = 'rgba(2,6,23,0.6)';
+    ctx.fill();
+    // ball
+    ctx.beginPath();
+    ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI*2);
+    ctx.fillStyle = ball.color;
+    ctx.fill();
+    // ring
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+    ctx.stroke();
+    // score text inside ball
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    ctx.font = 'bold ' + Math.max(10, Math.floor(ball.r*0.45)) + 'px sans-serif';
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText(score, ball.x, ball.y);
+  }
+}
+
+function update(){
+  if(!running) return;
+  if(ball){
+    ball.x += ball.vx*(1+score*0.008);
+    ball.y += ball.vy*(1+score*0.008);
+    // bounce
+    if(ball.x - ball.r < 0){ ball.x = ball.r; ball.vx *= -1; }
+    if(ball.x + ball.r > canvas.clientWidth){ ball.x = canvas.clientWidth - ball.r; ball.vx *= -1; }
+    if(ball.y - ball.r < 0){ ball.y = ball.r; ball.vy *= -1; }
+    if(ball.y + ball.r > canvas.clientHeight){ ball.y = canvas.clientHeight - ball.r; ball.vy *= -1; }
+  }
+  draw();
+  requestAnimationFrame(update);
+}
+
+function startGame(){
+  score = 0; timeLeft = 30; running = true; spawnBall(); overlay.style.display='none';
+  timeEl.innerText = timeLeft; scoreEl.innerText = score; best = Number(localStorage.getItem('tap_best')||0); bestEl.innerText = best;
+  if(timerInterval) clearInterval(timerInterval);
+  timerInterval = setInterval(()=>{
+    timeLeft -= 1;
+    timeEl.innerText = timeLeft;
+    if(timeLeft <= 0){
+      endGame();
+    }
+  }, 1000);
+  requestAnimationFrame(update);
+  // Telegram WebApp init if available
+  try { if(window.Telegram && window.Telegram.WebApp){ window.Telegram.WebApp.init(); } } catch(e){}
+}
+
+function endGame(){
+  running = false;
+  clearInterval(timerInterval);
+  overlay.style.display='flex';
+  startTitle.innerText = 'Time up! Score: ' + score;
+  startBtn.innerText = 'Play Again';
+  // save best locally
+  best = Math.max(best, score);
+  localStorage.setItem('tap_best', best);
+  bestEl.innerText = best;
+  // If inside Telegram WebApp, try to send score to the bot (optional behavior)
+  try {
+    if(window.Telegram && window.Telegram.WebApp && typeof window.Telegram.WebApp.sendData === 'function'){
+      window.Telegram.WebApp.sendData(JSON.stringify({score: score}));
+    }
+  } catch(e){
+    // ignore
+  }
+}
+
+canvas.addEventListener('pointerdown', (e)=>{
+  const rect = canvas.getBoundingClientRect();
+  const x = (e.clientX - rect.left);
+  const y = (e.clientY - rect.top);
+  if(!running){
+    // start by clicking ball or start overlay
+    startGame();
+    return;
+  }
+  if(ball){
+    const dx = x - ball.x;
+    const dy = y - ball.y;
+    const dist = Math.sqrt(dx*dx + dy*dy);
+    if(dist <= ball.r){
+      score += 1;
+      // small visual kick
+      ball.vx += rand(-1.4,1.4);
+      ball.vy += rand(-1.2,1.2);
+      // shrink & respawn occasionally
+      if(Math.random() < 0.35){
+        spawnBall();
+      }
+      scoreEl.innerText = score;
+    }
+  }
+});
+
+startBtn.addEventListener('click', ()=>{ startGame(); });
+
+resetBtn.addEventListener('click', ()=>{
+  localStorage.removeItem('tap_best');
+  best = 0;
+  bestEl.innerText = best;
+});
+
+// init UI
+(function init(){
+  best = Number(localStorage.getItem('tap_best')||0); bestEl.innerText = best;
+  draw();
+  startTitle.innerText = 'Tap to Start';
+  // friendly resize loop for high DPI
+  setTimeout(()=>{ fit(); draw(); }, 100);
+})();
+</script>
+</body>
+</html>
